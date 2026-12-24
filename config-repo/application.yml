@@ -1,0 +1,7 @@
+# Shared configuration applied to every service that fetches config from config-server
+# (api-gateway and all business services). Service-specific files override these values.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

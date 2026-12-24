@@ -1,0 +1,20 @@
+server:
+  port: 8888
+
+spring:
+  application:
+    name: config-server
+  profiles:
+    # 'native' serves configuration from the local filesystem instead of a Git repository.
+    active: native
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: ${CONFIG_REPO_LOCATION:file:../../config-repo/}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

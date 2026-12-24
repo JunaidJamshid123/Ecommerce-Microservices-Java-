@@ -1,0 +1,89 @@
+# user-service settings. Secrets (DB credentials, JWT_SECRET, admin login) come only from environment variables.
+
+server:
+  port: 8081
+
+spring:
+  application:
+    name: user-service
+
+  # RabbitMQ for domain events (sent from the outbox). Publisher confirms: an event is marked sent only after the broker has it.
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: simple
+    template:
+      observation-enabled: true
+
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/shopsphere_users}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate.default_batch_fetch_size: 50
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:}
+    issuer: shopsphere
+    access-token-expiration: 15m
+    refresh-token-expiration: 7d
+
+shopsphere:
+  admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:true}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:true}
+    tags-sorter: alpha
+    persist-authorization: true
+    display-request-duration: true
+
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+  otlp:
+    metrics:
+      export:
+        url: ${OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+        step: 30s
+  endpoints:
+    web:
+      exposure:
+        include: health
+  # Events wait safely in the outbox while RabbitMQ is down, so it doesn't make this service unhealthy.
+  health:
+    rabbit:
+      enabled: false
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
+
+outbox:
+  publisher:
+    enabled: true
+    interval-ms: 1000

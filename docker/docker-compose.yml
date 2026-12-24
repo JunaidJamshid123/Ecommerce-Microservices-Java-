@@ -1,0 +1,376 @@
+name: shopsphere
+
+# Spring Boot apps log one ECS JSON object per line; Alloy ships them to Loki.
+x-logging-env: &logging-env
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+
+# Eureka, Config Server and the OTLP endpoint (traces + metrics) as seen inside the Docker network.
+x-cloud-env: &cloud-env
+  <<: *logging-env
+  EUREKA_URL: http://eureka-server:8761/eureka/
+  CONFIG_SERVER_URL: http://config-server:8888
+  OTLP_ENDPOINT: http://lgtm:4318
+
+# RabbitMQ connection for services that publish or consume domain events.
+x-rabbit-env: &rabbit-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:?set RABBITMQ_USERNAME in docker/.env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in docker/.env}
+
+services:
+
+  # ---------------- Databases ----------------
+
+  user-db:
+    image: postgres:17-alpine
+    container_name: user-db
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: shopsphere_users
+      POSTGRES_USER: ${USER_DB_USERNAME:?set USER_DB_USERNAME in docker/.env}
+      POSTGRES_PASSWORD: ${USER_DB_PASSWORD:?set USER_DB_PASSWORD in docker/.env}
+    volumes:
+      - user-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d shopsphere_users"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  product-db:
+    image: mongo:8.0
+    container_name: product-db
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${PRODUCT_DB_USERNAME:?set PRODUCT_DB_USERNAME in docker/.env}
+      MONGO_INITDB_ROOT_PASSWORD: ${PRODUCT_DB_PASSWORD:?set PRODUCT_DB_PASSWORD in docker/.env}
+    volumes:
+      - product-db-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  inventory-db:
+    image: mysql:8.4
+    container_name: inventory-db
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_DATABASE: shopsphere_inventory
+      MYSQL_USER: ${INVENTORY_DB_USERNAME:?set INVENTORY_DB_USERNAME in docker/.env}
+      MYSQL_PASSWORD: ${INVENTORY_DB_PASSWORD:?set INVENTORY_DB_PASSWORD in docker/.env}
+      # The application only uses MYSQL_USER (full rights on its own database); root gets a random password.
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - inventory-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$${MYSQL_USER} -p$${MYSQL_PASSWORD} --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  order-db:
+    image: postgres:17-alpine
+    container_name: order-db
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: shopsphere_orders
+      POSTGRES_USER: ${ORDER_DB_USERNAME:?set ORDER_DB_USERNAME in docker/.env}
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD:?set ORDER_DB_PASSWORD in docker/.env}
+    volumes:
+      - order-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d shopsphere_orders"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  payment-db:
+    image: postgres:17-alpine
+    container_name: payment-db
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_DB: shopsphere_payments
+      POSTGRES_USER: ${PAYMENT_DB_USERNAME:?set PAYMENT_DB_USERNAME in docker/.env}
+      POSTGRES_PASSWORD: ${PAYMENT_DB_PASSWORD:?set PAYMENT_DB_PASSWORD in docker/.env}
+    volumes:
+      - payment-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d shopsphere_payments"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  notification-db:
+    image: postgres:17-alpine
+    container_name: notification-db
+    ports:
+      - "5435:5432"
+    environment:
+      POSTGRES_DB: shopsphere_notifications
+      POSTGRES_USER: ${NOTIFICATION_DB_USERNAME:?set NOTIFICATION_DB_USERNAME in docker/.env}
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?set NOTIFICATION_DB_PASSWORD in docker/.env}
+    volumes:
+      - notification-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d shopsphere_notifications"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---------------- Messaging and mail ----------------
+
+  # Event bus (domain events from the outboxes). Management UI: http://localhost:15672
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    container_name: rabbitmq
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:?set RABBITMQ_USERNAME in docker/.env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in docker/.env}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  # Dev-only fake SMTP server: catches every email. Inbox UI: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: mailpit
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  # API Gateway rate-limit counters (short-lived, not persisted).
+  redis:
+    image: redis:8.0
+    container_name: redis
+    ports:
+      - "6379:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in docker/.env}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --save '' --appendonly no"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ---------------- Infrastructure ----------------
+
+  eureka-server:
+    build: ../infrastructure/eureka-server
+    container_name: eureka-server
+    ports:
+      - "8761:8761"
+    environment:
+      <<: *logging-env
+      EUREKA_HOSTNAME: eureka-server
+
+  config-server:
+    build: ../infrastructure/config-server
+    container_name: config-server
+    ports:
+      - "8888:8888"
+    environment:
+      <<: *logging-env
+      CONFIG_REPO_LOCATION: file:/config-repo/
+    volumes:
+      - ../config-repo:/config-repo:ro
+
+  api-gateway:
+    build: ../infrastructure/api-gateway
+    container_name: api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      <<: *cloud-env
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in docker/.env}
+    depends_on:
+      eureka-server:
+        condition: service_started
+      config-server:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+  # ---------------- Business services ----------------
+
+  user-service:
+    build: ../services/user-service
+    container_name: user-service
+    ports:
+      - "8081:8081"
+    environment:
+      <<: [*cloud-env, *rabbit-env]
+      DB_URL: jdbc:postgresql://user-db:5432/shopsphere_users
+      DB_USERNAME: ${USER_DB_USERNAME:?set USER_DB_USERNAME in docker/.env}
+      DB_PASSWORD: ${USER_DB_PASSWORD:?set USER_DB_PASSWORD in docker/.env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    depends_on:
+      eureka-server:
+        condition: service_started
+      config-server:
+        condition: service_started
+      user-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  product-service:
+    build: ../services/product-service
+    container_name: product-service
+    ports:
+      - "8082:8082"
+    environment:
+      <<: *cloud-env
+      # Credentials must be URL-safe (the generated hex password is).
+      MONGODB_URI: mongodb://${PRODUCT_DB_USERNAME}:${PRODUCT_DB_PASSWORD}@product-db:27017/shopsphere_products?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
+    depends_on:
+      eureka-server:
+        condition: service_started
+      config-server:
+        condition: service_started
+      product-db:
+        condition: service_healthy
+
+  order-service:
+    build: ../services/order-service
+    container_name: order-service
+    ports:
+      - "8083:8083"
+    environment:
+      <<: [*cloud-env, *rabbit-env]
+      DB_URL: jdbc:postgresql://order-db:5432/shopsphere_orders
+      DB_USERNAME: ${ORDER_DB_USERNAME:?set ORDER_DB_USERNAME in docker/.env}
+      DB_PASSWORD: ${ORDER_DB_PASSWORD:?set ORDER_DB_PASSWORD in docker/.env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
+      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:?set SERVICE_JWT_SECRET in docker/.env}
+    depends_on:
+      eureka-server:
+        condition: service_started
+      config-server:
+        condition: service_started
+      order-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  inventory-service:
+    build: ../services/inventory-service
+    container_name: inventory-service
+    ports:
+      - "8084:8084"
+    environment:
+      <<: *cloud-env
+      DB_URL: jdbc:mysql://inventory-db:3306/shopsphere_inventory?allowPublicKeyRetrieval=true&useSSL=false
+      DB_USERNAME: ${INVENTORY_DB_USERNAME:?set INVENTORY_DB_USERNAME in docker/.env}
+      DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?set INVENTORY_DB_PASSWORD in docker/.env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
+      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:?set SERVICE_JWT_SECRET in docker/.env}
+    depends_on:
+      eureka-server:
+        condition: service_started
+      config-server:
+        condition: service_started
+      inventory-db:
+        condition: service_healthy
+
+  payment-service:
+    build: ../services/payment-service
+    container_name: payment-service
+    ports:
+      - "8085:8085"
+    environment:
+      <<: [*cloud-env, *rabbit-env]
+      DB_URL: jdbc:postgresql://payment-db:5432/shopsphere_payments
+      DB_USERNAME: ${PAYMENT_DB_USERNAME:?set PAYMENT_DB_USERNAME in docker/.env}
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?set PAYMENT_DB_PASSWORD in docker/.env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
+      SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET:?set SERVICE_JWT_SECRET in docker/.env}
+    depends_on:
+      eureka-server:
+        condition: service_started
+      config-server:
+        condition: service_started
+      payment-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  notification-service:
+    build: ../services/notification-service
+    container_name: notification-service
+    ports:
+      - "8086:8086"
+    environment:
+      <<: [*cloud-env, *rabbit-env]
+      DB_URL: jdbc:postgresql://notification-db:5432/shopsphere_notifications
+      DB_USERNAME: ${NOTIFICATION_DB_USERNAME:?set NOTIFICATION_DB_USERNAME in docker/.env}
+      DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?set NOTIFICATION_DB_PASSWORD in docker/.env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+    depends_on:
+      eureka-server:
+        condition: service_started
+      config-server:
+        condition: service_started
+      notification-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  # ---------------- Observability ----------------
+
+  # Dev-only Grafana (http://localhost:3000, anonymous admin) + Tempo + Loki + Prometheus + OTLP collector.
+  lgtm:
+    image: grafana/otel-lgtm:0.42.0
+    container_name: lgtm
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    volumes:
+      - lgtm-data:/data
+
+  # Ships the logs of all ShopSphere containers to Loki (UI on :12345).
+  alloy:
+    image: grafana/alloy:v1.22.1
+    container_name: alloy
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "/etc/alloy/config.alloy"]
+    ports:
+      - "127.0.0.1:12345:12345"
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - lgtm
+
+volumes:
+  lgtm-data:
+  user-db-data:
+  product-db-data:
+  inventory-db-data:
+  order-db-data:
+  payment-db-data:
+  notification-db-data:
+  rabbitmq-data:

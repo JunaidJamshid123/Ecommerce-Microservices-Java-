@@ -1,0 +1,20 @@
+# Test settings: MongoDB from Testcontainers, no Config Server or Eureka, and a test-only key.
+
+spring:
+  application:
+    name: product-service
+  cloud:
+    config:
+      enabled: false
+  data:
+    mongodb:
+      auto-index-creation: true
+
+security:
+  jwt:
+    secret: dGVzdC1vbmx5LXNlY3JldC1rZXktZm9yLXNob3BzcGhlcmUtdW5pdC10ZXN0cy0xMjM0NTY3ODkw
+    issuer: shopsphere
+
+eureka:
+  client:
+    enabled: false

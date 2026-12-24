@@ -1,0 +1,41 @@
+# Test settings: PostgreSQL and RabbitMQ from Testcontainers, mocked mail sender, fast retries, test-only key.
+
+spring:
+  application:
+    name: notification-service
+  cloud:
+    config:
+      enabled: false
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  rabbitmq:
+    listener:
+      simple:
+        default-requeue-rejected: false
+        observation-enabled: true
+    template:
+      observation-enabled: true
+
+security:
+  jwt:
+    secret: dGVzdC1vbmx5LXNlY3JldC1rZXktZm9yLXNob3BzcGhlcmUtdW5pdC10ZXN0cy0xMjM0NTY3ODkw
+    issuer: shopsphere
+
+notification:
+  max-retries: 2
+  retry-delay: 500ms
+
+eureka:
+  client:
+    enabled: false
+
+management:
+  health:
+    mail:
+      enabled: false

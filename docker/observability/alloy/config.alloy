@@ -1,0 +1,62 @@
+// Ships every ShopSphere container's logs to Loki. From Spring Boot's ECS JSON lines it extracts the level (label)
+// and trace/span ids (structured metadata) so Grafana can filter by level and link logs to traces.
+
+discovery.docker "shopsphere" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=shopsphere"]
+  }
+}
+
+discovery.relabel "shopsphere" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service_name"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "shopsphere" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.shopsphere.targets
+  relabel_rules = discovery.relabel.shopsphere.rules
+  forward_to    = [loki.process.spring_json.receiver]
+}
+
+loki.process "spring_json" {
+  stage.json {
+    expressions = {
+      level    = "log.level",
+      trace_id = "traceId",
+      span_id  = "spanId",
+    }
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  stage.structured_metadata {
+    values = {
+      trace_id = "",
+      span_id  = "",
+    }
+  }
+
+  forward_to = [loki.write.lgtm.receiver]
+}
+
+loki.write "lgtm" {
+  endpoint {
+    url = "http://lgtm:3100/loki/api/v1/push"
+  }
+}

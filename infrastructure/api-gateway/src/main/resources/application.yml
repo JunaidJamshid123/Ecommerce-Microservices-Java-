@@ -1,0 +1,202 @@
+# API Gateway: Eureka routes (/internal/** is deliberately not routed), each with a Redis rate limiter (429 when exceeded).
+# Limits: standard 20/s, burst 40 per user or IP; auth 5/min per IP (12 of 60 tokens per request, refill 1/s).
+# Secrets (JWT_SECRET, REDIS_PASSWORD) come only from the environment; traces/metrics go to OTLP_ENDPOINT.
+
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+
+  reactor:
+    context-propagation: auto
+
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: user-auth
+              uri: lb://user-service
+              predicates:
+                - Path=/api/auth/**
+              filters:
+                - name: RequestRateLimiter
+                  args:
+                    key-resolver: "#{@ipKeyResolver}"
+                    redis-rate-limiter.replenishRate: ${rate-limit.auth.replenish-rate}
+                    redis-rate-limiter.burstCapacity: ${rate-limit.auth.burst-capacity}
+                    redis-rate-limiter.requestedTokens: ${rate-limit.auth.requested-tokens}
+
+            - id: user-service
+              uri: lb://user-service
+              predicates:
+                - Path=/api/users/**, /api/addresses/**, /api/admin/users/**
+              filters:
+                - &standard-rate-limit
+                  name: RequestRateLimiter
+                  args:
+                    key-resolver: "#{@userOrIpKeyResolver}"
+                    redis-rate-limiter.replenishRate: ${rate-limit.standard.replenish-rate}
+                    redis-rate-limiter.burstCapacity: ${rate-limit.standard.burst-capacity}
+                    redis-rate-limiter.requestedTokens: 1
+
+            - id: product-service
+              uri: lb://product-service
+              predicates:
+                - Path=/api/products/**, /api/categories/**, /api/admin/products/**, /api/admin/categories/**
+              filters:
+                - *standard-rate-limit
+
+            - id: order-service
+              uri: lb://order-service
+              predicates:
+                - Path=/api/orders/**, /api/cart/**, /api/admin/orders/**
+              filters:
+                - *standard-rate-limit
+
+            - id: inventory-service
+              uri: lb://inventory-service
+              predicates:
+                - Path=/api/inventory/**, /api/admin/inventory/**
+              filters:
+                - *standard-rate-limit
+
+            - id: user-service-docs
+              uri: lb://user-service
+              predicates:
+                - Path=/docs/user-service/v3/api-docs
+              filters:
+                - StripPrefix=2
+                - *standard-rate-limit
+
+            - id: product-service-docs
+              uri: lb://product-service
+              predicates:
+                - Path=/docs/product-service/v3/api-docs
+              filters:
+                - StripPrefix=2
+                - *standard-rate-limit
+
+            - id: inventory-service-docs
+              uri: lb://inventory-service
+              predicates:
+                - Path=/docs/inventory-service/v3/api-docs
+              filters:
+                - StripPrefix=2
+                - *standard-rate-limit
+
+            - id: order-service-docs
+              uri: lb://order-service
+              predicates:
+                - Path=/docs/order-service/v3/api-docs
+              filters:
+                - StripPrefix=2
+                - *standard-rate-limit
+
+            - id: payment-service-docs
+              uri: lb://payment-service
+              predicates:
+                - Path=/docs/payment-service/v3/api-docs
+              filters:
+                - StripPrefix=2
+                - *standard-rate-limit
+
+            - id: payment-service
+              uri: lb://payment-service
+              predicates:
+                - Path=/api/payments/**, /api/admin/payments/**
+              filters:
+                - *standard-rate-limit
+
+            - id: notification-service-docs
+              uri: lb://notification-service
+              predicates:
+                - Path=/docs/notification-service/v3/api-docs
+              filters:
+                - StripPrefix=2
+                - *standard-rate-limit
+
+            - id: notification-service
+              uri: lb://notification-service
+              predicates:
+                - Path=/api/notifications/**, /api/admin/notifications/**
+              filters:
+                - *standard-rate-limit
+
+rate-limit:
+  trusted-proxies: 0
+  standard:
+    replenish-rate: 20
+    burst-capacity: 40
+  auth:
+    replenish-rate: 1
+    burst-capacity: 60
+    requested-tokens: 12
+
+security:
+  jwt:
+    secret: ${JWT_SECRET:}
+    issuer: shopsphere
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
+
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:true}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:true}
+    persist-authorization: true
+    display-request-duration: true
+    urls-primary-name: user-service
+    urls:
+      - name: user-service
+        url: /docs/user-service/v3/api-docs
+      - name: product-service
+        url: /docs/product-service/v3/api-docs
+      - name: inventory-service
+        url: /docs/inventory-service/v3/api-docs
+      - name: order-service
+        url: /docs/order-service/v3/api-docs
+      - name: payment-service
+        url: /docs/payment-service/v3/api-docs
+      - name: notification-service
+        url: /docs/notification-service/v3/api-docs
+
+management:
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+  otlp:
+    metrics:
+      export:
+        url: ${OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+        step: 30s
+  health:
+    redis:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health

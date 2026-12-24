@@ -1,0 +1,43 @@
+# Test settings: PostgreSQL from Testcontainers, no Config Server, Eureka or reconciliation job, test-only keys.
+
+spring:
+  rabbitmq:
+    publisher-confirm-type: simple
+    template:
+      observation-enabled: true
+  application:
+    name: payment-service
+  cloud:
+    config:
+      enabled: false
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+
+security:
+  jwt:
+    secret: dGVzdC1vbmx5LXNlY3JldC1rZXktZm9yLXNob3BzcGhlcmUtdW5pdC10ZXN0cy0xMjM0NTY3ODkw
+    service-secret: c2VydmljZS10ZXN0LW9ubHktc2VjcmV0LWZvci1zaG9wc3BoZXJlLXRlc3RzLTEyMzQ1Njc4OTA=
+    issuer: shopsphere
+
+payment:
+  reconciliation:
+    enabled: false
+
+eureka:
+  client:
+    enabled: false
+
+outbox:
+  publisher:
+    enabled: false
+
+management:
+  health:
+    rabbit:
+      enabled: false

@@ -1,0 +1,34 @@
+# Test settings: MySQL from Testcontainers, no Config Server, Eureka or expiry job, test-only key.
+
+spring:
+  application:
+    name: inventory-service
+  cloud:
+    config:
+      enabled: false
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+      hibernate.default_batch_fetch_size: 50
+
+security:
+  jwt:
+    secret: dGVzdC1vbmx5LXNlY3JldC1rZXktZm9yLXNob3BzcGhlcmUtdW5pdC10ZXN0cy0xMjM0NTY3ODkw
+    service-secret: c2VydmljZS10ZXN0LW9ubHktc2VjcmV0LWZvci1zaG9wc3BoZXJlLXRlc3RzLTEyMzQ1Njc4OTA=
+    issuer: shopsphere
+
+inventory:
+  reservation-ttl: 15m
+  default-low-stock-threshold: 5
+  product-service-url: http://product-service
+  reservation-expiry:
+    enabled: false
+
+eureka:
+  client:
+    enabled: false

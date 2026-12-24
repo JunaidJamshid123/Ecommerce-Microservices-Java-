@@ -1,0 +1,2 @@
+# Centralized configuration for order-service (served by config-server).
+# Service-specific settings (datasource, messaging, etc.) will be added here.

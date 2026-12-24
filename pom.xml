@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Aggregator POM only: it lists the modules so the whole project can be built
+  with a single command. It is NOT a parent POM - every module inherits from
+  spring-boot-starter-parent directly and can be built on its own, e.g.
+      mvn -f services/user-service/pom.xml package
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.shopsphere</groupId>
+    <artifactId>shopsphere</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>shopsphere</name>
+    <description>ShopSphere E-Commerce microservices - build aggregator</description>
+
+    <modules>
+        <!-- Infrastructure -->
+        <module>infrastructure/eureka-server</module>
+        <module>infrastructure/config-server</module>
+        <module>infrastructure/api-gateway</module>
+
+        <!-- Business services -->
+        <module>services/user-service</module>
+        <module>services/product-service</module>
+        <module>services/order-service</module>
+        <module>services/inventory-service</module>
+        <module>services/payment-service</module>
+        <module>services/notification-service</module>
+    </modules>
+</project>

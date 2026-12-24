@@ -1,0 +1,45 @@
+# Test settings: in-memory H2, no Config Server or Eureka, and test-only secrets.
+
+spring:
+  rabbitmq:
+    publisher-confirm-type: simple
+    template:
+      observation-enabled: true
+  application:
+    name: user-service
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    url: jdbc:h2:mem:user_service_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE
+    username: sa
+    password: ""
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: create-drop
+
+security:
+  jwt:
+    secret: dGVzdC1vbmx5LXNlY3JldC1rZXktZm9yLXNob3BzcGhlcmUtdW5pdC10ZXN0cy0xMjM0NTY3ODkw
+    issuer: shopsphere
+    access-token-expiration: 15m
+    refresh-token-expiration: 7d
+
+shopsphere:
+  admin:
+    email: admin@test.local
+    password: AdminPass123
+
+eureka:
+  client:
+    enabled: false
+
+outbox:
+  publisher:
+    enabled: false
+
+management:
+  health:
+    rabbit:
+      enabled: false
